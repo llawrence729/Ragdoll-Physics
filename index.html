@@ -53,7 +53,7 @@
 </div>
 <canvas id="world"></canvas>
 
-<script src="https://jsdelivr.net"></script>
+<script src="https://cdn.jsdelivr.net/npm/matter-js@0.19.0/build/matter.min.js"></script>
 <script>
 const { Engine, Render, Runner, World, Composite, Bodies, Body, Constraint, Events, Mouse, MouseConstraint, Vector } = Matter;
 
@@ -521,5 +521,6 @@ Body.setPosition(rightWall, { x: canvas.width + 20, y: canvas.height / 2 });
 Render.lookAt(render, { min: { x: 0, y: 0 }, max: { x: canvas.width, y: canvas.height } });
 });
 createRagdoll(canvas.width / 2, 200);
+</script>
 </body>
-  </html>
+</html>
