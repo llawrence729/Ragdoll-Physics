@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Ragdoll Physics Sandbox</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #111; font-family: sans-serif; user-select: none; }
+  canvas { display: block; background: #111; }
+  #ui {
+    position: absolute;
+    top: 12px;
+    left: 14px;
+    z-index: 10;
+    color: #eee;
+    background: rgba(0, 0, 0, 0.72);
+    padding: 10px 14px;
+    border-radius: 8px;
+    line-height: 1.6;
+    font-size: 13px;
+    border: 1px solid #333;
+  }
+  .weapons { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .weapon-btn {
+    background: #252525;
+    color: #ccc;
+    border: 1px solid #444;
+    padding: 5px 9px;
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 12px;
+    transition: background 0.12s;
+  }
+  .weapon-btn:hover { background: #333; }
+  .weapon-btn.active {
+    background: #ff5533;
+    color: #fff;
+    border-color: #ff8866;
+    font-weight: bold;
+  }
+</style>
+</head>
+<body>
+<div id="ui">
+  <div><strong>Controls:</strong> CLICK = Fire &nbsp;|&nbsp; SPACE = Drop Bomb &nbsp;|&nbsp; R = Respawn Ragdoll</div>
+  <div class="weapons">
+    <button class="weapon-btn active" data-weapon="knife">[1] Knife</button>
+    <button class="weapon-btn" data-weapon="shotgun">[2] Shotgun</button>
+    <button class="weapon-btn" data-weapon="rocket">[3] Rocket</button>
+    <button class="weapon-btn" data-weapon="grenade">[4] Grenade</button>
+    <button class="weapon-btn" data-weapon="freeze">[5] Freeze Ray</button>
+    <button class="weapon-btn" data-weapon="blackhole">[6] Black Hole</button>
+    <button class="weapon-btn" data-weapon="machinegun">[7] Machine Gun</button>
+    <button class="weapon-btn" data-weapon="sniper">[8] Sniper</button>
+    <button class="weapon-btn" data-weapon="hammer">[9] Hammer</button>
+    <button class="weapon-btn" data-weapon="shockwave">[0] Shockwave</button>
+  </div>
+</div>
+<canvas id="world"></canvas>
+
+<script src="https://cdn.jsdelivr.net/npm/matter-js@0.19.0/build/matter.min.js"></script>
+<script>
+const { Engine, Render, Runner, World, Composite, Bodies, Body, Constraint, Events, Mouse, MouseConstraint, Vector } = Matter;
+
+const engine = Engine.create();
+engine.positionIterations = 10;
+engine.velocityIterations = 8;
+engine.constraintIterations = 4;
+engine.gravity.y = 1;
+const world  = engine.world;
+
+const canvas = document.getElementById('world');
+canvas.width  = window.innerWidth;
+canvas.height = window.innerHeight;
+
+const render = Render.create({
+  canvas,
+  engine,
+  options: {
+    width: canvas.width,
+    height: canvas.height,
+    wireframes: false,
+    background: '#111',
+  }
+});
+Render.run(render);
+Runner.run(Runner.create(), engine);
+
+/* Ground & Walls */
+const ground = Bodies.rectangle(canvas.width / 2, canvas.height - 20, canvas.width, 40, {
+  isStatic: true,
+  label: 'ground',
+  render: { fillStyle: '#555' }
+});
+const leftWall  = Bodies.rectangle(-20, canvas.height / 2, 40, canvas.height * 2, { isStatic: true, label: 'wall' });
+const rightWall = Bodies.rectangle(canvas.width + 20, canvas.height / 2, 40, canvas.height * 2, { isStatic: true, label: 'wall' });
+const ceiling   = Bodies.rectangle(canvas.width / 2, -200, canvas.width * 2, 40, { isStatic: true, label: 'wall' });
+
+World.add(world, [ground, leftWall, rightWall, ceiling]);
+
+/* Weapon Selection UI */
+let currentWeapon = 'knife';
+const weaponButtons = document.querySelectorAll('.weapon-btn');
+
+function setWeapon(weapon) {
+  currentWeapon = weapon;
+  weaponButtons.forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.weapon === weapon);
+  });
+}
+
+weaponButtons.forEach(btn => {
+  btn.addEventListener('mousedown', e => {
+    e.stopPropagation();
+    setWeapon(btn.dataset.weapon);
+  });
+});
+
+/* Ragdoll, Dismemberment & Respawn */
+let ragdollComposite = null;
+let ragdollJoints = [];
+
+function createRagdoll(x, y) {
+  if (ragdollComposite) Composite.remove(world, ragdollComposite, true);
+  ragdollJoints = [];
+
+  // A negative group prevents the ragdoll's connected limbs fighting each other.
+  const group = Body.nextGroup(true);
+  const limbOptions = {
+    density: 0.002,
+    friction: 0.75,
+    frictionAir: 0.018,
+    restitution: 0.05,
+    collisionFilter: { group },
+    label: 'ragdoll'
+  };
+
+  const head = Bodies.circle(x, y - 49, 18, {
+    ...limbOptions, originalColor: '#ff9999',
+    render: { fillStyle: '#ff9999' }
+  });
+  const torso = Bodies.rectangle(x, y, 32, 60, {
+    ...limbOptions, originalColor: '#99ff99',
+    render: { fillStyle: '#99ff99' }
+  });
+  const leftArm = Bodies.rectangle(x - 22, y - 4, 12, 40, {
+    ...limbOptions, chamfer: { radius: 5 }, originalColor: '#9999ff',
+    render: { fillStyle: '#9999ff' }
+  });
+  const rightArm = Bodies.rectangle(x + 22, y - 4, 12, 40, {
+    ...limbOptions, chamfer: { radius: 5 }, originalColor: '#9999ff',
+    render: { fillStyle: '#9999ff' }
+  });
+  const leftLeg = Bodies.rectangle(x - 9, y + 49, 13, 44, {
+    ...limbOptions, chamfer: { radius: 5 }, originalColor: '#ffcc99',
+    render: { fillStyle: '#ffcc99' }
+  });
+  const rightLeg = Bodies.rectangle(x + 9, y + 49, 13, 44, {
+    ...limbOptions, chamfer: { radius: 5 }, originalColor: '#ffcc99',
+    render: { fillStyle: '#ffcc99' }
+  });
+
+  // Joint anchors line up at the actual edges of each body part.
+  const jointOptions = { stiffness: 0.82, damping: 0.16, length: 0, render: { visible: false } };
+  const joints = [
+    Constraint.create({ ...jointOptions, bodyA: head, pointA: { x: 0, y: 18 }, bodyB: torso, pointB: { x: 0, y: -30 }, breakStretch: 78 }),
+    Constraint.create({ ...jointOptions, bodyA: torso, pointA: { x: -14, y: -22 }, bodyB: leftArm, pointB: { x: 8, y: -16 }, breakStretch: 82 }),
+    Constraint.create({ ...jointOptions, bodyA: torso, pointA: { x: 14, y: -22 }, bodyB: rightArm, pointB: { x: -8, y: -16 }, breakStretch: 82 }),
+    Constraint.create({ ...jointOptions, bodyA: torso, pointA: { x: -8, y: 28 }, bodyB: leftLeg, pointB: { x: 0, y: -21 }, breakStretch: 88 }),
+    Constraint.create({ ...jointOptions, bodyA: torso, pointA: { x: 8, y: 28 }, bodyB: rightLeg, pointB: { x: 0, y: -21 }, breakStretch: 88 })
+  ];
+
+  ragdollJoints = joints.slice();
+  ragdollComposite = Composite.create({ label: 'Ragdoll' });
+  Composite.add(ragdollComposite, [head, torso, leftArm, rightArm, leftLeg, rightLeg, ...joints]);
+  World.add(world, ragdollComposite);
+}
+
+Events.on(engine, 'afterUpdate', () => {
+  if (!ragdollComposite) return;
+
+  for (let i = ragdollJoints.length - 1; i >= 0; i--) {
+    const joint = ragdollJoints[i];
+    if (!joint.bodyA || !joint.bodyB) continue;
+
+    const worldA = Constraint.pointAWorld(joint);
+    const worldB = Constraint.pointBWorld(joint);
+    const stretch = Vector.magnitude(Vector.sub(worldA, worldB));
+
+    if (stretch > joint.breakStretch) {
+      joint.bodyA.collisionFilter.group = 0;
+      joint.bodyB.collisionFilter.group = 0;
+      Composite.remove(ragdollComposite, joint);
+      ragdollJoints.splice(i, 1);
+    }
+  }
+});
+
+/* Explosions, Bombs & Black Holes */
+const explosions = [];
+const blackHoles = [];
+
+function triggerExplosion(x, y, radius = 190, forcePower = 0.085, knockback = 0) {
+  explosions.push({ x, y, radius: 10, maxRadius: radius, alpha: 1 });
+
+  const bodies = Composite.allBodies(world);
+  bodies.forEach(b => {
+    if (b.label === 'ground' || b.label === 'wall') return;
+    const dx = b.position.x - x;
+    const dy = b.position.y - y;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    if (dist < radius && dist > 0) {
+      if (b.isFrozen) {
+        b.isFrozen = false;
+        Body.setStatic(b, false);
+        b.render.fillStyle = b.originalColor || '#ff9999';
+      }
+      const force = forcePower * (1 - dist / radius);
+      Body.applyForce(b, b.position, { x: (dx / dist) * force, y: (dy / dist) * force });
+      // Optional immediate velocity impulse makes powerful blasts feel responsive.
+      if (knockback > 0) {
+        const falloff = Math.pow(1 - dist / radius, 0.65);
+        const boost = knockback * falloff;
+        Body.setVelocity(b, {
+          x: b.velocity.x + (dx / dist) * boost,
+          y: b.velocity.y + (dy / dist) * boost
+        });
+      }
+    }
+  });
+}
+
+function spawnBomb(x, y) {
+  const bomb = Bodies.circle(x, y, 15, {
+    density: 0.002,
+    friction: 0.1,
+    restitution: 0.4,
+    label: 'bomb',
+    render: { fillStyle: '#ff4444' }
+  });
+  World.add(world, bomb);
+
+  setTimeout(() => {
+    if (!Composite.get(world, bomb.id, 'body')) return;
+    triggerExplosion(bomb.position.x, bomb.position.y, 190, 0.085);
+    World.remove(world, bomb);
+  }, 2000);
+}
+
+function spawnBlackHole(x, y) {
+  blackHoles.push({ x, y, radius: 260, life: 150 });
+}
+
+Events.on(engine, 'beforeUpdate', () => {
+  for (let i = blackHoles.length - 1; i >= 0; i--) {
+    const hole = blackHoles[i];
+    hole.life--;
+
+    const bodies = Composite.allBodies(world);
+    bodies.forEach(b => {
+      if (b.isStatic) return;
+      const dx = hole.x - b.position.x;
+      const dy = hole.y - b.position.y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist < hole.radius && dist > 5) {
+        const pull = 0.0032 * (1 - dist / hole.radius);
+        Body.applyForce(b, b.position, { x: (dx / dist) * pull, y: (dy / dist) * pull });
+      }
+    });
+
+    if (hole.life <= 0) {
+      triggerExplosion(hole.x, hole.y, 160, 0.075);
+      blackHoles.splice(i, 1);
+    }
+  }
+});
+
+/* Projectiles */
+function throwKnife(startX, startY, targetX, targetY) {
+  const angle = Math.atan2(targetY - startY, targetX - startX);
+  const speed = 17;
+
+  const knife = Bodies.rectangle(startX, startY, 40, 9, {
+    density: 0.003,
+    friction: 0.35,
+    frictionAir: 0.001,
+    restitution: 0.02,
+    label: 'knife',
+    isStuck: false,
+    render: { fillStyle: '#cccccc' }
+  });
+
+  Body.setAngle(knife, angle);
+  Body.setVelocity(knife, { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed });
+  World.add(world, knife);
+}
+
+function fireShotgun(startX, startY, targetX, targetY) {
+  const baseAngle = Math.atan2(targetY - startY, targetX - startX);
+  const pelletCount = 6;
+  const spread = 0.26;
+
+  for (let i = 0; i < pelletCount; i++) {
+    const angle = baseAngle + (Math.random() - 0.5) * spread;
+    const speed = 28 + Math.random() * 6;
+
+    const pellet = Bodies.circle(startX, startY, 3.5, {
+      density: 0.004,
+      frictionAir: 0.004,
+      restitution: 0.2,
+      label: 'pellet',
+      render: { fillStyle: '#ffdd44' }
+    });
+
+    Body.setVelocity(pellet, { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed });
+    World.add(world, pellet);
+    setTimeout(() => World.remove(world, pellet), 1500);
+  }
+}
+
+function fireRocket(startX, startY, targetX, targetY) {
+  const angle = Math.atan2(targetY - startY, targetX - startX);
+  const speed = 19;
+
+  const rocket = Bodies.rectangle(startX, startY, 28, 9, {
+    density: 0.003,
+    frictionAir: 0,
+    restitution: 0,
+    label: 'rocket',
+    hasExploded: false,
+    render: { fillStyle: '#ff6622' }
+  });
+
+  Body.setAngle(rocket, angle);
+  Body.setVelocity(rocket, { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed });
+  World.add(world, rocket);
+  setTimeout(() => World.remove(world, rocket), 4000);
+}
+
+function fireMachineGun(startX, startY, targetX, targetY) {
+  const angle = Math.atan2(targetY - startY, targetX - startX);
+  const bullet = Bodies.circle(startX, startY, 5, {
+    density: 0.006, frictionAir: 0.001, restitution: 0.12,
+    label: 'machineBullet', render: { fillStyle: '#ffd34d' }
+  });
+  Body.setVelocity(bullet, { x: Math.cos(angle) * 35, y: Math.sin(angle) * 35 });
+  World.add(world, bullet);
+  setTimeout(() => World.remove(world, bullet), 1800);
+}
+
+function fireSniper(startX, startY, targetX, targetY) {
+  const angle = Math.atan2(targetY - startY, targetX - startX);
+  const round = Bodies.circle(startX, startY, 7, {
+    density: 0.018, frictionAir: 0, restitution: 0.05,
+    label: 'sniperRound', render: { fillStyle: '#ff5555' }
+  });
+  Body.setVelocity(round, { x: Math.cos(angle) * 48, y: Math.sin(angle) * 48 });
+  World.add(world, round);
+  setTimeout(() => World.remove(world, round), 2200);
+}
+
+function throwHammer(startX, startY, targetX, targetY) {
+  const angle = Math.atan2(targetY - startY, targetX - startX);
+  const hammer = Bodies.rectangle(startX, startY, 28, 24, {
+    density: 0.025, friction: 0.4, frictionAir: 0.002, restitution: 0.18,
+    label: 'hammer', chamfer: { radius: 4 }, render: { fillStyle: '#b8c0cc' }
+  });
+  Body.setAngle(hammer, angle);
+  Body.setVelocity(hammer, { x: Math.cos(angle) * 23, y: Math.sin(angle) * 23 });
+  Body.setAngularVelocity(hammer, 0.18);
+  World.add(world, hammer);
+  setTimeout(() => World.remove(world, hammer), 3000);
+}
+
+function throwGrenade(startX, startY, targetX, targetY) {
+const angle = Math.atan2(targetY - startY, targetX - startX);
+const speed = 17;
+const grenade = Bodies.circle(startX, startY, 9, {
+density: 0.003,
+restitution: 0.85,
+friction: 0.05,
+label: 'grenade',
+render: { fillStyle: '#44bb44' }
+});
+Body.setVelocity(grenade, { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed });
+Body.setAngularVelocity(grenade, 0.25);
+World.add(world, grenade);
+setTimeout(() => {
+if (!Composite.get(world, grenade.id, 'body')) return;
+triggerExplosion(grenade.position.x, grenade.position.y, 175, 0.08);
+World.remove(world, grenade);
+}, 2000);
+}
+function fireFreezeRay(startX, startY, targetX, targetY) {
+const angle = Math.atan2(targetY - startY, targetX - startX);
+const speed = 30;
+const bolt = Bodies.rectangle(startX, startY, 32, 6, {
+density: 0.001,
+frictionAir: 0,
+isSensor: true,
+label: 'freezeBolt',
+render: { fillStyle: '#55eeff' }
+});
+Body.setAngle(bolt, angle);
+Body.setVelocity(bolt, { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed });
+World.add(world, bolt);
+setTimeout(() => World.remove(world, bolt), 2000);
+}
+/* Collisions */
+Events.on(engine, 'collisionStart', event => {
+event.pairs.forEach(pair => {
+const { bodyA, bodyB } = pair;
+// Knife sticking: weld the blade to the exact point where it hits a limb.
+let knife = null;
+let target = null;
+if (bodyA.label === 'knife' && bodyB.label === 'ragdoll') {
+  knife = bodyA; target = bodyB;
+} else if (bodyB.label === 'knife' && bodyA.label === 'ragdoll') {
+  knife = bodyB; target = bodyA;
+}
+if (knife && target && !knife.isStuck) {
+  knife.isStuck = true;
+  knife.collisionFilter.mask = 0; // stop it hitting the ragdoll repeatedly
+  const contact = (pair.collision.supports && pair.collision.supports[0]) || knife.position;
+  const pointA = Vector.rotate(Vector.sub(contact, knife.position), -knife.angle);
+  const pointB = Vector.rotate(Vector.sub(contact, target.position), -target.angle);
+  const weld = Constraint.create({
+    bodyA: knife,
+    pointA,
+    bodyB: target,
+    pointB,
+    stiffness: 0.98,
+    damping: 0.12,
+    length: 0,
+    render: { visible: false }
+  });
+  if (ragdollComposite) {
+    Composite.add(ragdollComposite, [knife, weld]);
+  } else {
+    World.add(world, [knife, weld]);
+  }
+}
+// New projectile impacts: add a strong, directional hit to the struck limb.
+const impactProjectile = [bodyA, bodyB].find(b =>
+  b.label === 'machineBullet' || b.label === 'sniperRound' || b.label === 'hammer'
+);
+const impactTarget = [bodyA, bodyB].find(b => b.label === 'ragdoll');
+if (impactProjectile && impactTarget) {
+  const strength = impactProjectile.label === 'sniperRound' ? 22 :
+                   impactProjectile.label === 'hammer' ? 30 : 7;
+  const speed = Math.max(1, Vector.magnitude(impactProjectile.velocity));
+  const direction = Vector.normalise(impactProjectile.velocity);
+  Body.setVelocity(impactTarget, {
+    x: impactTarget.velocity.x + direction.x * strength,
+    y: impactTarget.velocity.y + direction.y * strength
+  });
+  if (impactProjectile.label !== 'hammer') World.remove(world, impactProjectile);
+}
+// Rocket explosion
+let rocket = null;
+if (bodyA.label === 'rocket' && !bodyA.hasExploded) rocket = bodyA;
+if (bodyB.label === 'rocket' && !bodyB.hasExploded) rocket = bodyB;
+if (rocket) {
+rocket.hasExploded = true;
+triggerExplosion(rocket.position.x, rocket.position.y, 285, 0.42, 31);
+World.remove(world, rocket);
+}
+// Freeze ray
+let freezeBolt = null;
+let freezeTarget = null;
+if (bodyA.label === 'freezeBolt' && bodyB.label === 'ragdoll') {
+freezeBolt = bodyA; freezeTarget = bodyB;
+} else if (bodyB.label === 'freezeBolt' && bodyA.label === 'ragdoll') {
+freezeBolt = bodyB; freezeTarget = bodyA;
+}
+if (freezeBolt && freezeTarget) {
+freezeTarget.isFrozen = true;
+Body.setStatic(freezeTarget, true);
+freezeTarget.render.fillStyle = '#77eeff';
+World.remove(world, freezeBolt);
+}
+});
+});
+/* Visual Effects Rendering */
+Events.on(render, 'afterRender', () => {
+const ctx = render.context;
+Composite.allBodies(world).forEach(b => {
+if (b.label === 'rocket') {
+ctx.save();
+ctx.beginPath();
+ctx.arc(
+b.position.x - Math.cos(b.angle) * 16,
+b.position.y - Math.sin(b.angle) * 16,
+5 + Math.random() * 4,
+0,
+Math.PI * 2
+);
+ctx.fillStyle = 'rgba(255, 160, 40, 0.85)';
+ctx.fill();
+ctx.restore();
+} else if (b.label === 'grenade') {
+ctx.save();
+ctx.beginPath();
+ctx.arc(b.position.x, b.position.y, 4, 0, Math.PI * 2);
+ctx.fillStyle = Math.floor(Date.now() / 120) % 2 === 0 ? '#ff2222' : '#ffff44';
+ctx.fill();
+ctx.restore();
+}
+});
+blackHoles.forEach(hole => {
+ctx.save();
+const grad = ctx.createRadialGradient(hole.x, hole.y, 5, hole.x, hole.y, hole.radius * 0.5);
+grad.addColorStop(0, 'rgba(0, 0, 0, 1)');
+grad.addColorStop(0.4, 'rgba(130, 50, 255, 0.55)');
+grad.addColorStop(1, 'rgba(130, 50, 255, 0)');
+ctx.fillStyle = grad;
+ctx.beginPath();
+ctx.arc(hole.x, hole.y, hole.radius * 0.5, 0, Math.PI * 2);
+ctx.fill();
+ctx.beginPath();
+ctx.arc(hole.x, hole.y, 14 + Math.sin(Date.now() * 0.02) * 3, 0, Math.PI * 2);
+ctx.fillStyle = '#000';
+ctx.strokeStyle = '#bb77ff';
+ctx.lineWidth = 2;
+ctx.fill();
+ctx.stroke();
+ctx.restore();
+});
+for (let i = explosions.length - 1; i >= 0; i--) {
+const exp = explosions[i];
+ctx.save();
+ctx.beginPath();
+ctx.arc(exp.x, exp.y, exp.radius, 0, Math.PI * 2);
+ctx.strokeStyle = `rgba(255, 200, 50, ${exp.alpha})`;
+ctx.lineWidth = 6 * exp.alpha;
+ctx.stroke();
+ctx.beginPath();
+ctx.arc(exp.x, exp.y, exp.radius * 0.65, 0, Math.PI * 2);
+ctx.fillStyle = `rgba(255, 90, 20, ${exp.alpha * 0.6})`;
+ctx.fill();
+ctx.restore();
+exp.radius += (exp.maxRadius - exp.radius) * 0.22;
+exp.alpha -= 0.045;
+if (exp.alpha <= 0) {
+explosions.splice(i, 1);
+}
+}
+});
+/* Input Listeners */
+canvas.addEventListener('mousedown', e => {
+const rect = canvas.getBoundingClientRect();
+const startX = rect.width / 2;
+const startY = rect.height - 60;
+const targetX = e.clientX - rect.left;
+const targetY = e.clientY - rect.top;
+if (currentWeapon === 'knife') {
+throwKnife(startX, startY, targetX, targetY);
+} else if (currentWeapon === 'shotgun') {
+fireShotgun(startX, startY, targetX, targetY);
+} else if (currentWeapon === 'rocket') {
+fireRocket(startX, startY, targetX, targetY);
+} else if (currentWeapon === 'grenade') {
+throwGrenade(startX, startY, targetX, targetY);
+} else if (currentWeapon === 'freeze') {
+fireFreezeRay(startX, startY, targetX, targetY);
+} else if (currentWeapon === 'blackhole') {
+spawnBlackHole(targetX, targetY);
+} else if (currentWeapon === 'machinegun') {
+fireMachineGun(startX, startY, targetX, targetY);
+} else if (currentWeapon === 'sniper') {
+fireSniper(startX, startY, targetX, targetY);
+} else if (currentWeapon === 'hammer') {
+throwHammer(startX, startY, targetX, targetY);
+} else if (currentWeapon === 'shockwave') {
+triggerExplosion(targetX, targetY, 210, 0.24, 17);
+}
+});
+document.addEventListener('keydown', e => {
+if (e.code === 'Space') {
+e.preventDefault();
+spawnBomb(canvas.width / 2 + (Math.random() * 140 - 70), 50);
+} else if (e.code === 'KeyR') {
+createRagdoll(canvas.width / 2, 200);
+} else if (e.key === '1') {
+setWeapon('knife');
+} else if (e.key === '2') {
+setWeapon('shotgun');
+} else if (e.key === '3') {
+setWeapon('rocket');
+} else if (e.key === '4') {
+setWeapon('grenade');
+} else if (e.key === '5') {
+setWeapon('freeze');
+} else if (e.key === '6') {
+setWeapon('blackhole');
+} else if (e.key === '7') {
+setWeapon('machinegun');
+} else if (e.key === '8') {
+setWeapon('sniper');
+} else if (e.key === '9') {
+setWeapon('hammer');
+} else if (e.key === '0') {
+setWeapon('shockwave');
+}
+});
+/* Mouse Drag, Cleanup & Resize */
+const mouse = Mouse.create(canvas);
+const mouseConstraint = MouseConstraint.create(engine, {
+mouse,
+constraint: { stiffness: 0.12, damping: 0.12, render: { visible: false } }
+});
+World.add(world, mouseConstraint);
+Events.on(engine, 'afterUpdate', () => {
+const bodies = Composite.allBodies(world);
+bodies.forEach(b => {
+if (!b.isStatic && b.position.y > canvas.height + 200) {
+World.remove(world, b, true);
+}
+});
+});
+window.addEventListener('resize', () => {
+canvas.width  = window.innerWidth;
+canvas.height = window.innerHeight;
+Body.setPosition(ground, { x: canvas.width / 2, y: canvas.height - 20 });
+Body.setPosition(rightWall, { x: canvas.width + 20, y: canvas.height / 2 });
+Render.lookAt(render, { min: { x: 0, y: 0 }, max: { x: canvas.width, y: canvas.height } });
+});
+createRagdoll(canvas.width / 2, 200);
+</script>
+</body>
+</html>
