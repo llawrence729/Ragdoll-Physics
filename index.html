@@ -1,24 +1,8 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<title>Ragdoll Physics Demo – Part 1</title>
-<style>
-  body { margin:0; overflow:hidden; background:#222; }
-  canvas { display:block; background:#111; }
-  #info { position:absolute; top:10px; left:10px; color:#eee; }
-</style>
-</head>
-<body>
-<div id="info">Press SPACE to drop a bomb.</div>
-<canvas id="world"></canvas>
-
-<script src="https://cdn.jsdelivr.net/npm/matter-js@0.19.0/build/matter.min.js"></script>
 <script>
 /* =========================================================
    1️⃣  Basic Matter.js setup
    ========================================================= */
-const { Engine, Render, World, Bodies, Body, Constraint, Events, Mouse, MouseConstraint, Composites } = Matter;
+const { Engine, Render, Runner, World, Composite, Bodies, Body, Constraint, Events, Mouse, MouseConstraint } = Matter;
 
 const engine = Engine.create();
 const world  = engine.world;
@@ -40,7 +24,7 @@ const render = Render.create({
   }
 });
 Render.run(render);
-Engine.run(engine);
+Runner.run(Runner.create(), engine);
 
 /* =========================================================
    2️⃣  Ground & walls
@@ -52,25 +36,26 @@ World.add(world, ground);
    3️⃣  Simple ragdoll (head + body + 2 arms + 2 legs)
    ========================================================= */
 function createRagdoll(x, y) {
-  const head   = Bodies.circle(x, y-60, 20, { density:0.001, restitution:0.3, render:{fillStyle:'#ff9999'}});
-  const torso  = Bodies.rectangle(x, y, 30, 60, { density:0.001, restitution:0.3, render:{fillStyle:'#99ff99'}});
+  const head     = Bodies.circle(x, y-60, 20, { density:0.001, restitution:0.3, render:{fillStyle:'#ff9999'}});
+  const torso    = Bodies.rectangle(x, y, 30, 60, { density:0.001, restitution:0.3, render:{fillStyle:'#99ff99'}});
   const leftArm  = Bodies.rectangle(x-25, y-20, 10, 40, { density:0.001, restitution:0.3, render:{fillStyle:'#9999ff'}});
   const rightArm = Bodies.rectangle(x+25, y-20, 10, 40, { density:0.001, restitution:0.3, render:{fillStyle:'#9999ff'}});
   const leftLeg  = Bodies.rectangle(x-10, y+60, 10, 50, { density:0.001, restitution:0.3, render:{fillStyle:'#ffcc99'}});
   const rightLeg = Bodies.rectangle(x+10, y+60, 10, 50, { density:0.001, restitution:0.3, render:{fillStyle:'#ffcc99'}});
 
-const parts = [head, torso, leftArm, rightArm, leftLeg, rightLeg];
+  const parts = [head, torso, leftArm, rightArm, leftLeg, rightLeg];
 
-// Constraints (joints)
-const joints = [
-  Constraint.create({ bodyA: head,    pointA: {x:0,y:10},  bodyB: torso, pointB:{x:0,y:-30}, stiffness:0.6}),
-  Constraint.create({ bodyA: torso,   pointA: {x:-15,y:-30}, bodyB: leftArm,  pointB:{x:0,y:-20}, stiffness:0.6}),
-  Constraint.create({ bodyA: torso,   pointA: {x:15,y:-30},  bodyB: rightArm, pointB:{x:0,y:-20}, stiffness:0.6}),
-  Constraint.create({ bodyA: torso,   pointA: {x:-10,y:30},  bodyB: leftLeg,  pointB:{x:0,y:-25}, stiffness:0.6}),
-  Constraint.create({ bodyA: torso,   pointA: {x:10,y:30},   bodyB: rightLeg, pointB:{x:0,y:-25}, stiffness:0.6}),
-];
+  // Constraints (joints)
+  const joints = [
+    Constraint.create({ bodyA: head,  pointA: {x:0,y:10},    bodyB: torso,    pointB:{x:0,y:-30}, stiffness:0.6}),
+    Constraint.create({ bodyA: torso, pointA: {x:-15,y:-30}, bodyB: leftArm,  pointB:{x:0,y:-20}, stiffness:0.6}),
+    Constraint.create({ bodyA: torso, pointA: {x:15,y:-30},  bodyB: rightArm, pointB:{x:0,y:-20}, stiffness:0.6}),
+    Constraint.create({ bodyA: torso, pointA: {x:-10,y:30},  bodyB: leftLeg,  pointB:{x:0,y:-25}, stiffness:0.6}),
+    Constraint.create({ bodyA: torso, pointA: {x:10,y:30},   bodyB: rightLeg, pointB:{x:0,y:-25}, stiffness:0.6}),
+  ];
 
-World.add(world, [...parts, ...joints]);
+  World.add(world, [...parts, ...joints]);
+} // <-- Added missing closing brace
 
 /* 4️⃣  Bombs – dropped by pressing SPACE */
 function spawnBomb(x, y) {
@@ -81,20 +66,20 @@ function spawnBomb(x, y) {
     render:{fillStyle:'#ff4444'}
   });
   World.add(world, bomb);
-  // explode after 2 s
+
+  // explode after 2 s
   setTimeout(() => {
-    const explosionRadius = 80;
-    const explosionForce  = 0.02;
+    const explosionRadius = 150;
+    const explosionForce  = 0.05;
     const bodies = Composite.allBodies(world);
     bodies.forEach(b => {
-      if (Matter.Bounds.contains(b.bounds, bomb.position)) {
-        const dx = b.position.x - bomb.position.x;
-        const dy = b.position.y - bomb.position.y;
-        const dist = Math.sqrt(dx*dx + dy*dy);
-        if (dist < explosionRadius && dist > 0) {
-          const force = explosionForce * (1 - dist/explosionRadius);
-          Body.applyForce(b, b.position, { x: dx/dist*force, y: dy/dist*force });
-        }
+      if (b === bomb || b.isStatic) return;
+      const dx = b.position.x - bomb.position.x;
+      const dy = b.position.y - bomb.position.y;
+      const dist = Math.sqrt(dx*dx + dy*dy);
+      if (dist < explosionRadius && dist > 0) {
+        const force = explosionForce * (1 - dist/explosionRadius);
+        Body.applyForce(b, b.position, { x: dx/dist*force, y: dy/dist*force });
       }
     });
     World.remove(world, bomb);
@@ -102,7 +87,7 @@ function spawnBomb(x, y) {
 }
 
 document.addEventListener('keydown', e => {
-  if (e.code === 'Space') spawnBomb(canvas.width/2, 0);
+  if (e.code === 'Space') spawnBomb(canvas.width/2, 50);
 });
 
 /* 5️⃣  Knives – thrown with mouse click */
@@ -117,13 +102,13 @@ function throwKnife(startX, startY, targetX, targetY) {
   const angle = Math.atan2(targetY-startY, targetX-startX);
   const speed = 20;
   Body.setVelocity(knife, { x: Math.cos(angle)*speed, y: Math.sin(angle)*speed });
-  Body.setAngle(knife, angle);
+  Body.setAngle(knife, angle + Math.PI / 2);
 }
 
 canvas.addEventListener('mousedown', e => {
   const rect = canvas.getBoundingClientRect();
-  const x = rect.left + rect.width/2; // center start
-  const y = rect.top + rect.height - 30; // near ground
+  const x = rect.left + rect.width/2;
+  const y = rect.top + rect.height - 60;
   const targetX = e.clientX;
   const targetY = e.clientY;
   throwKnife(x, y, targetX, targetY);
@@ -137,12 +122,11 @@ const mouseConstraint = MouseConstraint.create(engine, {
 });
 World.add(world, mouseConstraint);
 
-/* 7️⃣  Keep the ragdoll in view – reset if it falls too low */
+/* 7️⃣  Keep the ragdoll in view – clean up bodies that fall off-screen */
 Events.on(engine, 'afterUpdate', () => {
   const bodies = Composite.allBodies(world);
   bodies.forEach(b => {
     if (b.position.y > canvas.height + 200) {
-      // simple reset: remove and re‑create
       World.remove(world, b);
     }
   });
@@ -157,8 +141,4 @@ window.addEventListener('resize', () => {
 
 /* 9️⃣  Demo: spawn a ragdoll at the start */
 createRagdoll(canvas.width/2, 200);
-
-/* 10️⃣  End of script */
 </script>
-</body>
-</html>
