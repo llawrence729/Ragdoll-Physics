@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Ragdoll Physics Sandbox – Part 4</title>
+<title>Ragdoll Physics Sandbox</title>
 <style>
   body { margin: 0; overflow: hidden; background: #111; font-family: sans-serif; user-select: none; }
   canvas { display: block; background: #111; }
@@ -10,6 +10,7 @@
     position: absolute;
     top: 12px;
     left: 14px;
+    z-index: 10;
     color: #eee;
     background: rgba(0, 0, 0, 0.72);
     padding: 10px 14px;
@@ -52,11 +53,8 @@
 </div>
 <canvas id="world"></canvas>
 
-<script src="https://cloudflare.com"></script>
+<script src="https://jsdelivr.net"></script>
 <script>
-/* =========================================================
-   1️⃣  Basic Matter.js setup
-   ========================================================= */
 const { Engine, Render, Runner, World, Composite, Bodies, Body, Constraint, Events, Mouse, MouseConstraint, Vector } = Matter;
 
 const engine = Engine.create();
@@ -79,9 +77,7 @@ const render = Render.create({
 Render.run(render);
 Runner.run(Runner.create(), engine);
 
-/* =========================================================
-   2️⃣  Ground & walls
-   ========================================================= */
+/* Ground & Walls */
 const ground = Bodies.rectangle(canvas.width / 2, canvas.height - 20, canvas.width, 40, {
   isStatic: true,
   label: 'ground',
@@ -93,9 +89,7 @@ const ceiling   = Bodies.rectangle(canvas.width / 2, -200, canvas.width * 2, 40,
 
 World.add(world, [ground, leftWall, rightWall, ceiling]);
 
-/* =========================================================
-   3️⃣  Weapon selection UI
-   ========================================================= */
+/* Weapon Selection UI */
 let currentWeapon = 'knife';
 const weaponButtons = document.querySelectorAll('.weapon-btn');
 
@@ -113,9 +107,7 @@ weaponButtons.forEach(btn => {
   });
 });
 
-/* =========================================================
-   4️⃣  Ragdoll creation, dismemberment & respawning (R)
-   ========================================================= */
+/* Ragdoll, Dismemberment & Respawn */
 let ragdollComposite = null;
 let ragdollJoints = [];
 
@@ -154,7 +146,6 @@ function createRagdoll(x, y) {
   World.add(world, ragdollComposite);
 }
 
-// Check joint stretch every frame and snap over-stressed joints (Dismemberment)
 Events.on(engine, 'afterUpdate', () => {
   if (!ragdollComposite) return;
 
@@ -162,13 +153,11 @@ Events.on(engine, 'afterUpdate', () => {
     const joint = ragdollJoints[i];
     if (!joint.bodyA || !joint.bodyB) continue;
 
-    // Unfreeze limbs if their joint snaps from massive force
     const worldA = Constraint.pointAWorld(joint);
     const worldB = Constraint.pointBWorld(joint);
     const stretch = Vector.magnitude(Vector.sub(worldA, worldB));
 
     if (stretch > joint.breakStretch) {
-      // Allow severed limbs to collide with each other naturally
       joint.bodyA.collisionFilter.group = 0;
       joint.bodyB.collisionFilter.group = 0;
       Composite.remove(ragdollComposite, joint);
@@ -177,20 +166,12 @@ Events.on(engine, 'afterUpdate', () => {
   }
 });
 
-/* =========================================================
-   5️⃣  Explosions, Bombs (SPACE) & Black Holes (6)
-   ========================================================= */
+/* Explosions, Bombs & Black Holes */
 const explosions = [];
 const blackHoles = [];
 
 function triggerExplosion(x, y, radius = 190, forcePower = 0.085) {
-  explosions.push({
-    x,
-    y,
-    radius: 10,
-    maxRadius: radius,
-    alpha: 1
-  });
+  explosions.push({ x, y, radius: 10, maxRadius: radius, alpha: 1 });
 
   const bodies = Composite.allBodies(world);
   bodies.forEach(b => {
@@ -199,7 +180,6 @@ function triggerExplosion(x, y, radius = 190, forcePower = 0.085) {
     const dy = b.position.y - y;
     const dist = Math.sqrt(dx * dx + dy * dy);
     if (dist < radius && dist > 0) {
-      // Thaw frozen ragdoll limbs caught in an explosion
       if (b.isFrozen) {
         b.isFrozen = false;
         Body.setStatic(b, false);
@@ -229,11 +209,9 @@ function spawnBomb(x, y) {
 }
 
 function spawnBlackHole(x, y) {
-  const hole = { x, y, radius: 260, life: 150 }; // ~2.5 seconds at 60fps
-  blackHoles.push(hole);
+  blackHoles.push({ x, y, radius: 260, life: 150 });
 }
 
-// Apply Black Hole gravitational pull every tick
 Events.on(engine, 'beforeUpdate', () => {
   for (let i = blackHoles.length - 1; i >= 0; i--) {
     const hole = blackHoles[i];
@@ -258,9 +236,7 @@ Events.on(engine, 'beforeUpdate', () => {
   }
 });
 
-/* =========================================================
-   6️⃣  Projectiles: Knife, Shotgun, Rocket, Grenade & Freeze Ray
-   ========================================================= */
+/* Projectiles */
 function throwKnife(startX, startY, targetX, targetY) {
   const angle = Math.atan2(targetY - startY, targetX - startX);
   const speed = 25;
@@ -280,42 +256,49 @@ function throwKnife(startX, startY, targetX, targetY) {
 }
 
 function fireShotgun(startX, startY, targetX, targetY) {
+  const baseAngle = Math.atan2(targetY - startY, targetX - startX);
+  const pelletCount = 6;
+  const spread = 0.26;
 
-const baseAngle = Math.atan2(targetY - startY, targetX - startX);
-const pelletCount = 6;
-const spread = 0.26;
-for (let i = 0; i < pelletCount; i++) {
-const angle = baseAngle + (Math.random() - 0.5) * spread;
-const speed = 28 + Math.random() * 6;
-const pellet = Bodies.circle(startX, startY, 3.5, {
-density: 0.004,
-frictionAir: 0.004,
-restitution: 0.2,
-label: 'pellet',
-render: { fillStyle: '#ffdd44' }
-});
-Body.setVelocity(pellet, { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed });
-World.add(world, pellet);
-setTimeout(() => World.remove(world, pellet), 1500);
+  for (let i = 0; i < pelletCount; i++) {
+    const angle = baseAngle + (Math.random() - 0.5) * spread;
+    const speed = 28 + Math.random() * 6;
+
+    const pellet = Bodies.circle(startX, startY, 3.5, {
+      density: 0.004,
+      frictionAir: 0.004,
+      restitution: 0.2,
+      label: 'pellet',
+      render: { fillStyle: '#ffdd44' }
+    });
+
+    Body.setVelocity(pellet, { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed });
+    World.add(world, pellet);
+    setTimeout(() => World.remove(world, pellet), 1500);
+  }
 }
-}
+
 function fireRocket(startX, startY, targetX, targetY) {
-const angle = Math.atan2(targetY - startY, targetX - startX);
-const speed = 19;
-const rocket = Bodies.rectangle(startX, startY, 28, 9, {
-density: 0.003,
-frictionAir: 0,
-restitution: 0,
-label: 'rocket',
-hasExploded: false,
-render: { fillStyle: '#ff6622' }
-});
-Body.setAngle(rocket, angle);
-Body.setVelocity(rocket, { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed });
-World.add(world, rocket);
-setTimeout(() => World.remove(world, rocket), 4000);
+  const angle = Math.atan2(targetY - startY, targetX - startX);
+  const speed = 19;
+
+  const rocket = Bodies.rectangle(startX, startY, 28, 9, {
+    density: 0.003,
+    frictionAir: 0,
+    restitution: 0,
+    label: 'rocket',
+    hasExploded: false,
+    render: { fillStyle: '#ff6622' }
+  });
+
+  Body.setAngle(rocket, angle);
+  Body.setVelocity(rocket, { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed });
+  World.add(world, rocket);
+  setTimeout(() => World.remove(world, rocket), 4000);
 }
+
 function throwGrenade(startX, startY, targetX, targetY) {
+Use code with caution.
 const angle = Math.atan2(targetY - startY, targetX - startX);
 const speed = 17;
 const grenade = Bodies.circle(startX, startY, 9, {
@@ -349,13 +332,11 @@ Body.setVelocity(bolt, { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed 
 World.add(world, bolt);
 setTimeout(() => World.remove(world, bolt), 2000);
 }
-/* =========================================================
-7️⃣  Collision handling (Knives stick, Rockets explode, Freeze Ray)
-========================================================= */
+/* Collisions */
 Events.on(engine, 'collisionStart', event => {
 event.pairs.forEach(pair => {
 const { bodyA, bodyB } = pair;
-// --- Knife sticking ---
+// Knife sticking
 let knife = null;
 let target = null;
 if (bodyA.label === 'knife' && bodyB.label === 'ragdoll') {
@@ -366,12 +347,12 @@ knife = bodyB; target = bodyA;
 if (knife && target && !knife.isStuck) {
 knife.isStuck = true;
 knife.collisionFilter.mask = 0;
-const contact = pair.collision.supports[0] || knife.position;
+const contact = (pair.collision.supports && pair.collision.supports[0]) || knife.position;
 const pointA = Vector.rotate(Vector.sub(contact, knife.position), -knife.angle);
 const pointB = Vector.rotate(Vector.sub(contact, target.position), -target.angle);
 const weld = Constraint.create({
 bodyA: knife,
-pointA,
+poi
 bodyB: target,
 pointB,
 stiffness: 0.9,
@@ -386,7 +367,7 @@ Composite.remove(world, knife, true);
 World.add(world, weld);
 }
 }
-// --- Rocket explosion ---
+// Rocket explosion
 let rocket = null;
 if (bodyA.label === 'rocket' && !bodyA.hasExploded) rocket = bodyA;
 if (bodyB.label === 'rocket' && !bodyB.hasExploded) rocket = bodyB;
@@ -395,7 +376,7 @@ rocket.hasExploded = true;
 triggerExplosion(rocket.position.x, rocket.position.y, 185, 0.085);
 World.remove(world, rocket);
 }
-// --- Freeze Ray impact ---
+// Freeze ray
 let freezeBolt = null;
 let freezeTarget = null;
 if (bodyA.label === 'freezeBolt' && bodyB.label === 'ragdoll') {
@@ -411,12 +392,9 @@ World.remove(world, freezeBolt);
 }
 });
 });
-/* =========================================================
-8️⃣  Render visual effects (Explosions, Rocket trails, Black holes)
-========================================================= */
+/* Visual Effects Rendering */
 Events.on(render, 'afterRender', () => {
 const ctx = render.context;
-// Rocket flame trails & blinking grenade fuses
 Composite.allBodies(world).forEach(b => {
 if (b.label === 'rocket') {
 ctx.save();
@@ -440,7 +418,6 @@ ctx.fill();
 ctx.restore();
 }
 });
-// Black holes
 blackHoles.forEach(hole => {
 ctx.save();
 const grad = ctx.createRadialGradient(hole.x, hole.y, 5, hole.x, hole.y, hole.radius * 0.5);
@@ -460,7 +437,6 @@ ctx.fill();
 ctx.stroke();
 ctx.restore();
 });
-// Explosion shockwaves
 for (let i = explosions.length - 1; i >= 0; i--) {
 const exp = explosions[i];
 ctx.save();
@@ -481,9 +457,7 @@ explosions.splice(i, 1);
 }
 }
 });
-/* =========================================================
-9️⃣  Input listeners (Mouse & Keyboard)
-========================================================= */
+/* Input Listeners */
 canvas.addEventListener('mousedown', e => {
 const rect = canvas.getBoundingClientRect();
 const startX = rect.width / 2;
@@ -524,9 +498,7 @@ setWeapon('freeze');
 setWeapon('blackhole');
 }
 });
-/* =========================================================
-🔟  Mouse drag, cleanup & resize
-========================================================= */
+/* Mouse Drag, Cleanup & Resize */
 const mouse = Mouse.create(canvas);
 const mouseConstraint = MouseConstraint.create(engine, {
 mouse,
@@ -549,3 +521,5 @@ Body.setPosition(rightWall, { x: canvas.width + 20, y: canvas.height / 2 });
 Render.lookAt(render, { min: { x: 0, y: 0 }, max: { x: canvas.width, y: canvas.height } });
 });
 createRagdoll(canvas.width / 2, 200);
+</body>
+  </html>
